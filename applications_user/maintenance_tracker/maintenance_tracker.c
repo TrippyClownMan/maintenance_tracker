@@ -1428,7 +1428,7 @@ static bool equipment_input(InputEvent* event, void* context) {
                 switch_view(app, ViewInput);
         
     
-            } else if(index == 1) {
+            } else if(app->equipment_menu_selection == 1) {
                 app->input_kind = InputRenameAsset;
                 snprintf(app->input_buffer, sizeof(app->input_buffer), "%s", asset->name);
                 text_input_reset(app->text_input);
@@ -1441,7 +1441,7 @@ static bool equipment_input(InputEvent* event, void* context) {
                     sizeof(app->input_buffer),
                     false); // false = keep existing name pre-filled so user can edit it
                 switch_view(app, ViewInput);
-            } else if(app->equipment_menu_selection == 1) {
+            } else if(app->equipment_menu_selection == 2) {
                 // Option 1: Delete Equipment
                 if(delete_selected_asset(app)) {
                     show_notice(app, "Equipment deleted", false);
@@ -1840,7 +1840,7 @@ static bool navigation_callback(void* context) {
     } else if(current == ViewProfile) {
         switch_view(app, ViewEquipment);
     } else if(current == ViewHistory) {
-        switch_view(app, ViewChecklist);
+        switch_view(app, ViewProfile);
     } else if(current == ViewChecklist) {
         app-> checklist_right_open = false;
         app->checklist_log_saved = false;
