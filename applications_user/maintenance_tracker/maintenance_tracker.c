@@ -496,7 +496,7 @@ static void parse_asset_line(MaintenanceApp* app, char* line) {
                     char* name_text = strchr(date_text, '\t');
                     if(name_text) *name_text++ = '\0';
                     date_text[strcspn(date_text, "\r\n")] = '\0';
-                    if(date_text != '\0') {
+                    if(*date_text != '\0') {
                         snprintf(asset->last_service, sizeof(asset->last_service), "%s", date_text);
                     }
                     if(name_text) {
