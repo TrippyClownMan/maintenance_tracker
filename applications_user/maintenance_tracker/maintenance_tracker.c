@@ -1716,7 +1716,7 @@ static void text_input_callback(void* context) {
             //rebuild_profile_menu(app);
             switch_view(app, ViewChecklist);
         } else if(app->input_kind == InputRenameAsset) {
-        if(app->selected_asset >= 0 && (uint8_t)app->selected_asset < app->asset_count) {
+            if(app->selected_asset >= 0 && (uint8_t)app->selected_asset < app->asset_count) {
             Asset* asset = &app->assets[(uint8_t)app->selected_asset];
             snprintf(asset->name, sizeof(asset->name), "%s", app->input_buffer);
             write_asset_database(app);
@@ -1725,7 +1725,6 @@ static void text_input_callback(void* context) {
             switch_view(app, ViewEquipment);
         } else {
             show_notice(app, "Could not save service", false);
-        
     }
     
 }
