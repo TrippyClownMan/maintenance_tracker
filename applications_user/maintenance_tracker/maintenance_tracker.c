@@ -5,7 +5,7 @@
 #include <lib/toolbox/args.h>
 #include <lib/toolbox/hex.h>
 //#include <lib/nfc/nfc_types.h>
-#include "maintenance_tracker_icons.h"
+//#include "maintenance_tracker_icons.h"
 
 #include <dolphin/dolphin.h>
 #include <datetime/datetime.h>
