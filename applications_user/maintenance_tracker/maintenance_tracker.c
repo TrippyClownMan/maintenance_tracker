@@ -496,12 +496,12 @@ static void parse_asset_line(MaintenanceApp* app, char* line) {
                     char* name_text = strchr(date_text, '\t');
                     if(name_text) *name_text++ = '\0';
                     date_text[strcspn(date_text, "\r\n")] = '\0';
-                    if(date_text) {
+                    if(date_text != '\0') {
                         snprintf(asset->last_service, sizeof(asset->last_service), "%s", date_text);
                     }
                     if(name_text) {
                         name_text[strcspn(name_text, "\r\n")] = '\0';
-                        if(name_text) {
+                        if(name_text != '\0') {
                             snprintf(asset->name, sizeof(asset->name), "%s", name_text);
                         }
                     }
@@ -1169,8 +1169,8 @@ static void draw_equipment(Canvas* canvas, void* context) {
     canvas_draw_str(canvas, 2, 10, "Equipment");
 
     canvas_set_font(canvas, FontSecondary);
-    canvas_draw_str(canvas, 63, 18, "Item");
-    canvas_draw_str(canvas, 97, 18, "Last");
+    canvas_draw_str(canvas, 63, 8, "Item");
+    canvas_draw_str(canvas, 97, 8, "Last");
     canvas_draw_rframe(canvas, 55, 1, 68, 63, 3);
     canvas_draw_line(canvas, 92, 42, 92, 14);
     canvas_draw_line(canvas, 63, 10, 87, 10);
@@ -1363,7 +1363,7 @@ static void draw_checklist(Canvas* canvas, void* context) {
         canvas,
         2,
         62,
-        app->checklist_right_open ? "OK: select  <: close" : "OK: check      Hold >: menu");
+        app->checklist_right_open ? "OK: select  <: close" : "OK: check         Hold >: menu");
 }
 // Renders the app's short status or error message.
 static void draw_notice(Canvas* canvas, void* context) {
@@ -1414,6 +1414,21 @@ static bool equipment_input(InputEvent* event, void* context) {
             if(app->equipment_menu_selection == 0) {
                 // Option 0: Rename Equipment (pre-fills current name!)
                 Asset* asset = &app->assets[(uint8_t)app->selected_asset];
+                app->input_kind = InputNewAsset;
+                memset(app->input_buffer, 0, sizeof(app->input_buffer));
+                text_input_reset(app->text_input);
+                text_input_set_header_text(app->text_input, "Equipment name");
+                text_input_set_result_callback(
+                    app->text_input,
+                    text_input_callback,
+                    app,
+                    app->input_buffer,
+                    sizeof(app->input_buffer),
+                    true);
+                switch_view(app, ViewInput);
+        
+    
+            } else if(index == 1) {
                 app->input_kind = InputRenameAsset;
                 snprintf(app->input_buffer, sizeof(app->input_buffer), "%s", asset->name);
                 text_input_reset(app->text_input);
@@ -1435,6 +1450,25 @@ static bool equipment_input(InputEvent* event, void* context) {
                 }
             }
             return true;
+
+} else if(index == 1) {
+        app->input_kind = InputNewAsset;
+        memset(app->input_buffer, 0, sizeof(app->input_buffer));
+        text_input_reset(app->text_input);
+        text_input_set_header_text(app->text_input, "Equipment name");
+        text_input_set_result_callback(
+            app->text_input,
+            text_input_callback,
+            app,
+            app->input_buffer,
+            sizeof(app->input_buffer),
+            true);
+        switch_view(app, ViewInput);
+        
+    }
+
+
+
         }
         return true;
     }
@@ -1828,7 +1862,7 @@ static bool navigation_callback(void* context) {
     } else if(current == ViewProfile) {
         switch_view(app, ViewEquipment);
     } else if(current == ViewHistory) {
-        switch_view(app, ViewProfile);
+        switch_view(app, ViewChecklist);
     } else if(current == ViewChecklist) {
         app-> checklist_right_open = false;
         app->checklist_log_saved = false;
@@ -1877,8 +1911,8 @@ static MaintenanceApp* maintenance_tracker_alloc(void) {
     app->main_menu = submenu_alloc();
     submenu_set_header(app->main_menu, "Maintenance Tracker");
     submenu_add_item(app->main_menu, "Show Equipment", 0, main_menu_callback, app);
-    submenu_add_item(app->main_menu, "Add Equipment", 1, main_menu_callback, app);
-    submenu_add_item(app->main_menu, "NFC Toolbox", 2, main_menu_callback, app);
+    //submenu_add_item(app->main_menu, "Add Equipment", 1, main_menu_callback, app);
+    submenu_add_item(app->main_menu, "NFC Toolbox", 1, main_menu_callback, app);
     view_dispatcher_add_view(
         app->dispatcher, ViewMain, submenu_get_view(app->main_menu));
 
