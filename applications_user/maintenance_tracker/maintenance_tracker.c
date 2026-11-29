@@ -1,10 +1,11 @@
-#include <furi.h>
+#include <furi.h>               // storage issues / preview population
 #include <furi_hal_rtc.h>
 #include <furi_hal_nfc.h>
 #include <cli/cli.h> 
 #include <lib/toolbox/args.h>
 #include <lib/toolbox/hex.h>
 //#include <lib/nfc/nfc_types.h>
+#include "maintenance_tracker_icons.h"
 
 #include <dolphin/dolphin.h>
 #include <datetime/datetime.h>
@@ -71,6 +72,7 @@ typedef enum {
 
 typedef enum {
     InputNewAsset,
+    InputRenameAsset,
     InputNewService,
 } InputKind;
 
@@ -153,42 +155,46 @@ typedef struct {
     uint8_t service_count;
     uint8_t checklist_selection;
     uint8_t right_menu_selection;
+    uint8_t equipment_menu_selection;
 
     // --- Grouped Booleans ---
     bool service_checked[SERVICE_LIMIT];
     bool storage_ready;
     bool checklist_log_saved;
+    bool equipment_menu_open;
     bool checklist_right_open;
     bool checklist_right_has_checks;
     bool notice_dismiss_exits;
 } MaintenanceApp;
 
-
+// =========================================================
+// 2. FORWARD DECLARATIONS (Only needed if A & B call each other)
+// =========================================================
 
 static void show_notice(MaintenanceApp* app, const char* message, bool exits);
 static void text_input_callback(void* context);
 //static void profile_menu_callback(void* context, uint32_t index);
 //static void rebuild_profile_menu(MaintenanceApp* app);
 // Displays a notice and records where the user should return when it is dismissed.
-
- 
 static bool tracker_input(InputEvent* event, void* context);
-
 // Returns the shared SD-card path for the asset database.
+
+// =========================================================
+// 3. LOW-LEVEL HELPERS (Paths, Time, Pure Math — call nothing below)
+// =========================================================
+
 static const char* asset_db_path(void) {
     return APP_DATA_PATH("assets.tsv");
 }
-
 // Builds a stable per-asset path for its maintenance history.
 static void asset_log_path(const Asset* asset, char* path, size_t size) {
     snprintf(path, size, APP_DATA_PATH("%lu.txt"), (unsigned long)asset->id);
 }
-
 // Builds a stable per-asset path for its custom service list.
 static void asset_services_path(const Asset* asset, char* path, size_t size) {
     snprintf(path, size, APP_DATA_PATH("%lu.svc"), (unsigned long)asset->id);
 }
-
+// Formats the current device uptime as a short timestamp (not wall-clock time).
 static void get_rtc_date(char* out, size_t out_size) {
     DateTime dt;
     furi_hal_rtc_get_datetime(&dt);
@@ -200,9 +206,6 @@ static void get_rtc_date(char* out, size_t out_size) {
         dt.day,
         (uint16_t)(dt.year % 100U));
 }
-
-
-
 // Returns true if at least one checkbox [x] is active
 static bool has_any_service_checked(const MaintenanceApp* app) {
     for(uint8_t i = 0; i < app->service_count; i++) {
@@ -210,7 +213,6 @@ static bool has_any_service_checked(const MaintenanceApp* app) {
     }
     return false;
 }
-
 
 static bool calc_asset_clock_duration(
     const Asset* asset,
@@ -224,91 +226,85 @@ static bool calc_asset_clock_duration(
     if(out_minutes) *out_minutes = (elapsed % 3600U) / 60U;
     return true;
 }
-
-                                                                                        /*  %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%% */
-                                                                                        /* %%%%%%%%%%%%%%%%%%%%%%   ***    QUICK_LOG_PATH  *** %%%%%%%%%%%%%%%%%%%%%*/
-static void load_quick_log(MaintenanceApp* app) {
-    memset(app->preview_date, 0, sizeof(app->preview_date));
-    memset(app->preview_items, 0, sizeof(app->preview_items));
-
-    if(app->asset_count == 0 || app->selected_asset < 0 ||
-       (uint8_t)app->selected_asset >= app->asset_count) {
-        snprintf(app->preview_date, sizeof(app->preview_date), "None");
-        snprintf(app->preview_items, sizeof(app->preview_items), "No logs");
-        return;
-    }
-
-    uint8_t idx = (uint8_t)app->selected_asset;
-    if(app->assets[idx].last_service[0] != '\0') {
-        snprintf(
-            app->preview_date,
-            sizeof(app->preview_date),
-            "%s",
-            app->assets[idx].last_service);
-    } else {
-        snprintf(app->preview_date, sizeof(app->preview_date), "Never");
-    }
-
-    char log_path[64];
-    asset_log_path(&app->assets[idx], log_path, sizeof(log_path));
-    File* file = storage_file_alloc(app->storage);
-
-    if(storage_file_open(file, log_path, FSAM_READ, FSOM_OPEN_EXISTING)) {
-        uint64_t size = storage_file_size(file);
-        uint64_t offset = size > 128 ? size - 128 : 0;
-        storage_file_seek(file, offset, true);
-
-        char tail[PREVIEW_ITEMS_SIZE] = {0};
-        uint16_t bytes_read = storage_file_read(file, tail, sizeof(tail) - 1);
-        tail[bytes_read] = '\0';
-
-        // Strip any trailing newline(s) at the end of the file
-        while(bytes_read > 0 &&
-              (tail[bytes_read - 1] == '\n' || tail[bytes_read - 1] == '\r')) {
-            tail[--bytes_read] = '\0';
-        }
-
-        // Find the start of the last line
-        char* last_line = tail;
-        for(uint16_t i = 0; i < bytes_read; i++) {
-            if(tail[i] == '\n' && tail[i + 1] != '\0') {
-                last_line = &tail[i + 1];
-            }
-        }
-
-        // Extract just the service list after " | "
-        char* sep = strstr(last_line, " | ");
-        if(sep != NULL) {
-            snprintf(app->preview_items, sizeof(app->preview_items), "%s", sep + 3);
-        } else {
-            snprintf(app->preview_items, sizeof(app->preview_items), "%s", last_line);
-        }
-
-        storage_file_close(file);
-    } else {
-        snprintf(app->preview_items, sizeof(app->preview_items), "No history");
-    }
-
-    storage_file_free(file);
-}
-
-
-
-
-
-
-
-// Builds the path where a scanned and written NFC tag snapshot is stored.
-static void asset_nfc_path(const Asset* asset, char* path, size_t size) {
-    snprintf(path, size, APP_DATA_PATH("%lu.nfc"), (unsigned long)asset->id);
-}
 // Updates the active view and keeps the current-view state in sync for callbacks.
 static void switch_view(MaintenanceApp* app, MaintenanceViewId view_id) {
     app->current_view = view_id;
     view_dispatcher_switch_to_view(app->dispatcher, view_id);
 }
-// Formats the current device uptime as a short timestamp (not wall-clock time).
-/*static void format_uptime(char timestamp[DATE_SIZE]) {
+
+// =========================================================
+// 4. STORAGE, NFC & DATA LOGIC (Call Section 3 helpers)
+// =========================================================
+
+static void load_quick_log(MaintenanceApp* app) {
+    memset(app->preview_date, 0, sizeof(app->preview_date));
+    memset(app->preview_items, 0, sizeof(app->preview_items));
+    memset(app->services, 0, sizeof(app->services));
+    app->service_count = 0;
+
+    for(uint8_t i = 0; i < SERVICE_LIMIT; i++) {
+        snprintf(app->preview_service_dates[i], DATE_SIZE, "Never");
+    }
+
+    if(app->asset_count == 0 || app->selected_asset < 0 ||
+       (uint8_t)app->selected_asset >= app->asset_count) {
+        snprintf(app->preview_date, sizeof(app->preview_date), "None");
+        return;
+    }
+
+    // 1. Load this asset's service list (<id>.svc) into app->services[]
+    load_services(app);
+    if(app->service_count == 0) return;
+
+    // 2. Scan <id>.txt so each service gets its own last service date
+    uint8_t idx = (uint8_t)app->selected_asset;
+    char log_path[PATH_SIZE];
+    asset_log_path(&app->assets[idx], log_path, sizeof(log_path));
+    File* file = storage_file_alloc(app->storage);
+
+    if(storage_file_open(file, log_path, FSAM_READ, FSOM_OPEN_EXISTING)) {
+        char line[LOG_LINE_SIZE];
+        size_t len = 0;
+        char chunk[64];
+        uint16_t count;
+
+        while((count = storage_file_read(file, chunk, sizeof(chunk))) > 0) {
+            for(uint16_t i = 0; i < count; i++) {
+                if(chunk[i] == '\n') {
+                    line[len] = '\0';
+                    char* sep = strstr(line, " | ");
+                    if(sep != NULL && len >= 8) {
+                        char date_buf[DATE_SIZE] = {0};
+                        memcpy(date_buf, line, 8); // First 8 chars: "MM.DD.YY"
+                        date_buf[8] = '\0';
+                        const char* logged_items = sep + 3;
+
+                        for(uint8_t s = 0; s < app->service_count; s++) {
+                            if(strstr(logged_items, app->services[s]) != NULL) {
+                                snprintf(
+                                    app->preview_service_dates[s],
+                                    DATE_SIZE,
+                                    "%s",
+                                    date_buf);
+                            }
+                        }
+                    }
+                    len = 0;
+                } else if(len + 1 < sizeof(line)) {
+                    line[len++] = chunk[i];
+                }
+            }
+        }
+        storage_file_close(file);
+    }
+    storage_file_free(file);
+}
+
+// Builds the path where a scanned and written NFC tag snapshot is stored.
+static void asset_nfc_path(const Asset* asset, char* path, size_t size) {
+    snprintf(path, size, APP_DATA_PATH("%lu.nfc"), (unsigned long)asset->id);
+}
+                    /*static void format_uptime(char timestamp[DATE_SIZE]) {
     uint32_t seconds = furi_get_tick() / furi_kernel_get_tick_frequency();
     snprintf(timestamp, DATE_SIZE, "T+%lus", (unsigned long)seconds);
 }*/
@@ -327,16 +323,7 @@ static bool ensure_data_directory(MaintenanceApp* app) {
     storage_file_free(file);
     return ready;
 }
-// Restores the lifetime total and open session state represented by one log record.     
 
-
-
-
-/*\\\__\\\__///__///__///__///__///__///|\\\__\\\__\\\__\\\__\\\__\\\__///__///_________________
-_______________________________________________________________________________________________|
-                                   | TIME TRACKER |
-                                   ^^^^^^^^^^^^^^^^
-*/
 static void restore_tracker_log_line(MaintenanceApp* app, char* line) {              //================|[- HOUR METER (Time Tracker) -]|=====================//
     char* total_field = strrchr(line, '|');                                                          //|^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^|\\ //                    
     if(total_field) {
@@ -402,7 +389,6 @@ static void restore_tracker_log_line(MaintenanceApp* app, char* line) {         
         app->tracker_state = TrackerStateRunning;
     }
 }
-
 // Restores the lifetime runtime and any unfinished session from the event log.
 static bool load_tracker_total(MaintenanceApp* app) {
     File* file = storage_file_alloc(app->storage);
@@ -443,7 +429,6 @@ static bool load_tracker_total(MaintenanceApp* app) {
     storage_file_free(file);
     return success;
 }
-
 // Appends one clock event with its local time, UID, session duration, and new total.
 /*static bool append_tracker_event(
     MaintenanceApp* app,
@@ -498,21 +483,14 @@ static bool calc_clock_duration(
 \\\__\\\__///__///__///__///__///__///|\\\__\\\__\\\__\\\__\\\__\\\__///__///_________________
 _______________________________________________________________________________________________|
 */
-
-
-
-
 // Rewrites all asset records to the tab-separated SD-card database.
-
-
-
 static bool write_asset_database(MaintenanceApp* app) {
     File* file = storage_file_alloc(app->storage);
     bool success = false;
     if(storage_file_open(file, asset_db_path(), FSAM_WRITE, FSOM_CREATE_ALWAYS)) {
         success = true;
         for(uint8_t i = 0; i < app->asset_count; i++) {
-            Asset* asset = &app->assets[i];
+            Asset* asset = &app->assets[i];                                                 
             char line[128];
             int length = snprintf(
                 line,
@@ -537,7 +515,6 @@ static bool write_asset_database(MaintenanceApp* app) {
     storage_file_free(file);
     return success;
 }
-
 static void parse_asset_line(MaintenanceApp* app, char* line) {
     if((app->asset_count >= ASSET_LIMIT) || !line) return;
 
@@ -597,7 +574,6 @@ static void parse_asset_line(MaintenanceApp* app, char* line) {
     asset->last_service[sizeof(asset->last_service) - 1U] = '\0';
     app->asset_count++;
 }
-
 // Loads asset records from SD, creating an empty database on first launch.
 static bool load_assets(MaintenanceApp* app) {  
     app->asset_count = 0;
@@ -640,10 +616,6 @@ static bool load_assets(MaintenanceApp* app) {
     storage_file_free(file);
     return success;
 }
-
-/* ls */
-//*****  LOAD  SERVICES  *****/
-//************************************************/ Resets the service list to defaults, then appends this asset's custom entries.
 // Resets the service list, then loads this asset's custom entries from <id>.svc.
 static void load_services(MaintenanceApp* app) {
     memset(app->services, 0, sizeof(app->services));
@@ -709,8 +681,6 @@ static void load_services(MaintenanceApp* app) {
     storage_file_close(file);
     storage_file_free(file);
 }
-
-/* s_n */
 // Appends a user-defined service name to the selected asset's service file.
 static bool append_custom_service(MaintenanceApp* app, const char* service) {  
     Asset* asset = &app->assets[(uint8_t)app->selected_asset];
@@ -729,11 +699,6 @@ static bool append_custom_service(MaintenanceApp* app, const char* service) {
     storage_file_free(file);
     return success;
 }
-
-
-
-
-/*slog*/
 // Appends the selected maintenance items and uptime timestamp to the asset log.
  static bool append_service_log(MaintenanceApp* app) {
     bool any_checked = false;
@@ -816,7 +781,6 @@ static bool append_custom_service(MaintenanceApp* app, const char* service) {
 
     return success;
 }
-
 // Adds a uniquely numbered asset and persists it, rolling back if saving fails.
 static bool add_asset(MaintenanceApp* app, const char* name) {  
     if(app->asset_count >= ASSET_LIMIT) return false;
@@ -836,6 +800,40 @@ static bool add_asset(MaintenanceApp* app, const char* name) {
     }
     return true;
 }
+static bool delete_selected_asset(MaintenanceApp* app) {
+    if(app->asset_count == 0 || app->selected_asset < 0 ||
+       (uint8_t)app->selected_asset >= app->asset_count) {
+        return false;
+    }
+
+    uint8_t idx = (uint8_t)app->selected_asset;
+    char path[PATH_SIZE];
+
+    // Remove this asset's SD files if they exist
+    asset_log_path(&app->assets[idx], path, sizeof(path));
+    storage_simply_remove(app->storage, path);
+    asset_services_path(&app->assets[idx], path, sizeof(path));
+    storage_simply_remove(app->storage, path);
+    asset_nfc_path(&app->assets[idx], path, sizeof(path));
+    storage_simply_remove(app->storage, path);
+
+    // Shift remaining assets left
+    for(uint8_t i = idx; (i + 1U) < app->asset_count; i++) {
+        app->assets[i] = app->assets[i + 1U];
+    }
+    app->asset_count--;
+
+    if(app->asset_count == 0) {
+        app->selected_asset = -1;
+    } else if((uint8_t)app->selected_asset >= app->asset_count) {
+        app->selected_asset = (int8_t)(app->asset_count - 1U);
+    }
+
+    bool ok = write_asset_database(app);
+    load_quick_log(app);
+    return ok;
+}
+
 
 // Builds the compact web URI containing lifetime hours and an optional service bitmask.
 static bool build_service_uri(
@@ -860,7 +858,6 @@ static bool build_service_uri(
         (unsigned long)mask);
     return (length > 0) && ((size_t)length < size);
 }
-
 // Encodes an https URI as an NFC Forum Type 2 NDEF message with a URI record.
 static bool encode_uri_ndef(  
     const char* uri,
@@ -889,7 +886,6 @@ static bool encode_uri_ndef(
     *encoded_size = total_size;
     return true;
 }
-
 // Reads the tag after writing and saves its protocol data as a Flipper NFC file.
 static bool save_nfc_snapshot(MaintenanceApp* app, Nfc* nfc) {
     MfUltralightData* tag_data = mf_ultralight_alloc();
@@ -905,7 +901,6 @@ static bool save_nfc_snapshot(MaintenanceApp* app, Nfc* nfc) {
     mf_ultralight_free(tag_data);
     return saved;
 } 
-
 // Detects a Type 2 tag, validates writable capacity, writes and verifies the NDEF URI.
 static NfcWriteResult write_uri_to_tag(MaintenanceApp* app, const char* uri) {
     uint8_t ndef[NFC_NDEF_BUFFER_SIZE];
@@ -993,7 +988,6 @@ cleanup:
     nfc_free(nfc);
     return result;
 }
-
 // Writes the requested payload to a tag, then displays status and the encoded URI.
 static bool show_payload(MaintenanceApp* app, bool include_services) {
     char uri[URI_SIZE];
@@ -1027,7 +1021,6 @@ static bool show_payload(MaintenanceApp* app, bool include_services) {
     switch_view(app, ViewHistory);
     return true;
 }
-
 // Reads a supported NTAG/Ultralight asset tag and returns its UID as uppercase hex.
 /*static bool scan_asset_uid(char uid_text[ASSET_UID_TEXT_SIZE]) {
     Nfc* nfc = nfc_alloc();
@@ -1055,7 +1048,6 @@ static bool get_current_timestamp(DateTime* datetime, uint32_t* timestamp) {
     *timestamp = datetime_datetime_to_timestamp(datetime);
     return true;
 }  */                                                                         
-
 // Applies a scanned tag as either Clock In or Clock Out and logs the transition.
 /*static bool process_asset_scan(MaintenanceApp* app) {
     char uid[ASSET_UID_TEXT_SIZE] = {0};
@@ -1114,6 +1106,10 @@ static bool get_current_timestamp(DateTime* datetime, uint32_t* timestamp) {
     return true;
 }*/
 
+// =========================================================
+// 5. UI DRAW & INPUT CALLBACKS (Call Sections 3 & 4)
+// =========================================================
+
 // Draws only the tracker state, stored asset/UID text, and accumulated runtime.
 static void draw_tracker(Canvas* canvas, void* context) {
     MaintenanceApp* app = context;
@@ -1136,7 +1132,6 @@ static void draw_tracker(Canvas* canvas, void* context) {
         canvas_draw_str(canvas, 3, 58, "OK: scan tag to clock in");
     }
 }                                                                               
-
 // Scans a tag when OK is pressed; Back returns to the selected asset profile.
 static bool tracker_input(InputEvent* event, void* context) {  
     MaintenanceApp* app = context;
@@ -1153,10 +1148,6 @@ static bool tracker_input(InputEvent* event, void* context) {
     */
     return false;
 }
-
-
-
-
 // Draws the scrollable equipment selector and the selected asset's last-service date.
 static void draw_equipment(Canvas* canvas, void* context) {  
     MaintenanceApp* app = *(MaintenanceApp**)context;
@@ -1167,14 +1158,14 @@ static void draw_equipment(Canvas* canvas, void* context) {
     canvas_draw_str(canvas, 2, 10, "Equipment");
 
     canvas_set_font(canvas, FontSecondary);
-    canvas_draw_str(canvas, 63, 8, "Item");
-    canvas_draw_str(canvas, 97, 8, "Last");
+    canvas_draw_str(canvas, 63, 18, "Item");
+    canvas_draw_str(canvas, 97, 18, "Last");
     canvas_draw_rframe(canvas, 55, 1, 68, 63, 3);
     canvas_draw_line(canvas, 92, 42, 92, 14);
     canvas_draw_line(canvas, 63, 10, 87, 10);
     canvas_draw_line(canvas, 96, 10, 120, 10);
-    canvas_draw_str(canvas, 67, 34, app->preview_date);  // e.g. "11.25.26"
-    canvas_draw_str(canvas, 67, 43, app->preview_items); // e.g. "Oil, Filter"
+    canvas_draw_str(canvas, 67, 18, app->preview_date);  // e.g. "11.25.26"
+    canvas_draw_str(canvas, 97, 18, app->preview_items); // e.g. "Oil, Filter"
 
 
     if(app->asset_count > ASSET_LIMIT) app->asset_count = ASSET_LIMIT;
@@ -1218,10 +1209,35 @@ static void draw_equipment(Canvas* canvas, void* context) {
         //canvas_draw_str(canvas, 3, y + 8, date);
         //canvas_set_color(canvas, ColorBlack);
 
+            // Draw Rename / Delete Menu Overlay when Hold Right is active
+    if(app->equipment_menu_open) {
+        canvas_set_color(canvas, ColorWhite);
+        canvas_draw_box(canvas, 58, 12, 68, 42);
+        canvas_set_color(canvas, ColorBlack);
+        canvas_draw_rframe(canvas, 58, 12, 68, 42, 3);
+
+        canvas_set_font(canvas, FontSecondary);
+        canvas_draw_str(canvas, 62, 21, "Asset Menu:");
+        canvas_draw_line(canvas, 59, 23, 124, 23);
+
+        const char* items[] = {"Rename", "Delete"};
+        for(uint8_t i = 0; i < 2; i++) {
+            uint8_t item_y = 34 + i * 12;
+            if(i == app->equipment_menu_selection) {
+                canvas_set_color(canvas, ColorBlack);
+                canvas_draw_box(canvas, 60, item_y - 8, 64, 10);
+                canvas_set_color(canvas, ColorWhite);
+            } else {
+                canvas_set_color(canvas, ColorBlack);
+            }
+            canvas_draw_str(canvas, 63, item_y, items[i]);
+            canvas_set_color(canvas, ColorBlack);
+        }
+    }
+
     }
     
 }
-
 // Draws the service checklist, selection state, and final write action.
 static void draw_checklist(Canvas* canvas, void* context) {
     MaintenanceApp* app = *(MaintenanceApp**)context;
@@ -1290,7 +1306,7 @@ static void draw_checklist(Canvas* canvas, void* context) {
             snprintf(dur, sizeof(dur), "%luh %02lum", (unsigned long)h, (unsigned long)m);
             canvas_draw_str(canvas, 63, 32, dur);
         }
-        canvas_draw_str(canvas, 63, 49, "Hold >: Menu");
+        //canvas_draw_str(canvas, 63, 49, "Hold -> : Menu");
     } else {
         // Active Right Menu (Opened when Hold Right sets checklist_right_open = true)
         const char* clock_label =
@@ -1336,16 +1352,8 @@ static void draw_checklist(Canvas* canvas, void* context) {
         canvas,
         2,
         62,
-        app->checklist_right_open ? "OK: select  <: close" : "OK: check  Hold >: menu");
+        app->checklist_right_open ? "OK: select  <: close" : "OK: check      Hold >: menu");
 }
-
-
-//  !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!1 
-//               DRAW SERVICE LIST     *** DONT DRAW.. NEED FUNCTION INPUT ONTO PROFILE MENU ***                        
-
-
-
-
 // Renders the app's short status or error message.
 static void draw_notice(Canvas* canvas, void* context) {
     MaintenanceApp* app = *(MaintenanceApp**)context;
@@ -1356,20 +1364,75 @@ static void draw_notice(Canvas* canvas, void* context) {
     canvas_draw_str(canvas, 3, 29, app->notice);
     canvas_draw_str(canvas, 3, 57, "OK/Back to continue");
 }
-
 // Handles equipment-list navigation and opens the selected asset profile.
-static bool equipment_input(InputEvent* event, void* context) {  //------------------------------------------------------
+static bool equipment_input(InputEvent* event, void* context) {
     MaintenanceApp* app = context;
-  //  if(event->type == InputTypeLong && event->key == InputKeyRight) {
-    // Open your text box here!
-   //L return true;
+
+    // 1. Hold Right opens Rename / Delete menu when an asset is selected
+    if(event->key == InputKeyRight && event->type == InputTypeLong) {
+        if(app->asset_count > 0 && app->selected_asset >= 0) {
+            app->equipment_menu_selection = 0;
+            app->equipment_menu_open = true;
+            view_commit_model(app->equipment_view, true);
+        }
+        return true;
+    }
 
     if(event->type != InputTypeShort) return false;
-    
+
+    // 2. Pop-up Menu Controls (when open)
+    if(app->equipment_menu_open) {
         if(event->key == InputKeyUp) {
-            if(app->selected_asset > 0) {
-                app->selected_asset--;
-                load_quick_log(app);
+            if(app->equipment_menu_selection > 0) app->equipment_menu_selection--;
+            view_commit_model(app->equipment_view, true);
+            return true;
+        }
+        if(event->key == InputKeyDown) {
+            if(app->equipment_menu_selection < 1) app->equipment_menu_selection++;
+            view_commit_model(app->equipment_view, true);
+            return true;
+        }
+        if(event->key == InputKeyLeft || event->key == InputKeyBack) {
+            app->equipment_menu_open = false;
+            view_commit_model(app->equipment_view, true);
+            return true;
+        }
+        if(event->key == InputKeyOk) {
+            app->equipment_menu_open = false;
+
+            if(app->equipment_menu_selection == 0) {
+                // Option 0: Rename Equipment (pre-fills current name!)
+                Asset* asset = &app->assets[(uint8_t)app->selected_asset];
+                app->input_kind = InputRenameAsset;
+                snprintf(app->input_buffer, sizeof(app->input_buffer), "%s", asset->name);
+                text_input_reset(app->text_input);
+                text_input_set_header_text(app->text_input, "Rename equipment");
+                text_input_set_result_callback(
+                    app->text_input,
+                    text_input_callback,
+                    app,
+                    app->input_buffer,
+                    sizeof(app->input_buffer),
+                    false); // false = keep existing name pre-filled so user can edit it
+                switch_view(app, ViewInput);
+            } else if(app->equipment_menu_selection == 1) {
+                // Option 1: Delete Equipment
+                if(delete_selected_asset(app)) {
+                    show_notice(app, "Equipment deleted", false);
+                } else {
+                    show_notice(app, "Could not delete", false);
+                }
+            }
+            return true;
+        }
+        return true;
+    }
+
+    // 3. Normal Equipment List Controls
+    if(event->key == InputKeyUp) {
+        if(app->selected_asset > 0) {
+            app->selected_asset--;
+            load_quick_log(app);
         }
         view_commit_model(app->equipment_view, true);
         return true;
@@ -1379,10 +1442,9 @@ static bool equipment_input(InputEvent* event, void* context) {  //-------------
             app->selected_asset++;
             load_quick_log(app);
         }
-        view_commit_model(app->equipment_view, true); //refreshes screen each scroll
+        view_commit_model(app->equipment_view, true);
         return true;
     }
-    
     if(event->key == InputKeyOk) {
         if(app->asset_count == 0 || app->selected_asset < 0) return true;
         memset(app->service_checked, 0, sizeof(app->service_checked));
@@ -1398,9 +1460,6 @@ static bool equipment_input(InputEvent* event, void* context) {  //-------------
     }
     return false;
 }
-
-
-
 
 static bool checklist_input(InputEvent* event, void* context) {
     MaintenanceApp* app = context;
@@ -1550,12 +1609,6 @@ static bool checklist_input(InputEvent* event, void* context) {
     }
     return false;
 }
-
-//  !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!   LOG HISTORY VIEW INPUTS !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!  //
-
-
-
-
 // Dismisses a notice and restores its recorded return view.
 static bool notice_input(InputEvent* event, void* context) {  
     MaintenanceApp* app = context;
@@ -1567,15 +1620,19 @@ static bool notice_input(InputEvent* event, void* context) {
     }
     return true;
 }
-
 // Displays a notice and records where the user should return when it is dismissed.
-static void show_notice(MaintenanceApp* app, const char* message, bool exits) {  
+static void show_notice(MaintenanceApp* app, const char* message, bool exits) {
     snprintf(app->notice, sizeof(app->notice), "%s", message);
     app->notice_dismiss_exits = exits;
     app->notice_return_view = app->current_view;
     if(app->current_view == ViewInput) {
-        app->notice_return_view =
-            app->input_kind == InputNewAsset ? ViewMain : ViewProfile;
+        if(app->input_kind == InputNewAsset) {
+            app->notice_return_view = ViewMain;
+        } else if(app->input_kind == InputRenameAsset) {
+            app->notice_return_view = ViewEquipment;
+        } else {
+            app->notice_return_view = ViewChecklist;
+        }
     }
     switch_view(app, ViewNotice);
 }
@@ -1592,7 +1649,6 @@ static void show_notice(MaintenanceApp* app, const char* message, bool exits) {
     submenu_add_item(app->profile_menu, "Add Service", 2, profile_menu_callback, app);
     submenu_add_item(app->profile_menu, "NFC Tag(s)", 3, profile_menu_callback, app);
 }*/
-
 // Routes main-menu selections to equipment browsing or new-asset input.
 static void main_menu_callback(void* context, uint32_t index) {  
     MaintenanceApp* app = context;                                                                              
@@ -1616,24 +1672,6 @@ static void main_menu_callback(void* context, uint32_t index) {
         
     }
 }
-
-// Validates text input, then creates an asset or appends a custom service.
-/*static void text_input_callback(void* context) {      
-    MaintenanceApp* app = context;
-    //if(app->show_popup) {
-    if(event->type == InputTypeShort) {
-        if(event->key == InputKeyOk) {
-            app->popup_checked = !app->popup_checked; // Toggle [ ] <-> [x]
-            view_commit_model(app->checklist_view, true); // Use your active view pointer
-        } else if(event->key == InputKeyBack) {
-            app->show_popup = false; // Close pop-up
-            view_commit_model(app->checklist_view, true);
-        }
-    }
-    return true; // Consume input so background screen doesn't move
-
-}
-*/
 static void text_input_callback(void* context) {
     MaintenanceApp* app = context;
     if((app->input_buffer[0] == '\0') ||
@@ -1668,10 +1706,18 @@ static void text_input_callback(void* context) {
             switch_view(app, ViewChecklist);
         } else {
             show_notice(app, "Could not save service", false);
+        } else if(app->input_kind == InputRenameAsset) {
+        if(app->selected_asset >= 0 && (uint8_t)app->selected_asset < app->asset_count) {
+            Asset* asset = &app->assets[(uint8_t)app->selected_asset];
+            snprintf(asset->name, sizeof(asset->name), "%s", app->input_buffer);
+            write_asset_database(app);
+            memset(app->input_buffer, 0, sizeof(app->input_buffer));
+            view_commit_model(app->equipment_view, true);
+            switch_view(app, ViewEquipment);
         }
     }
+    }
 }
-
 // Handles profile actions: history, checklist, custom service, clock tracking, and NFC write.
 // profile call
 /*static void profile_menu_callback(void* context, uint32_t index) {    
@@ -1760,29 +1806,18 @@ static void text_input_callback(void* context) {
     canvas_draw_str(canvas, 35, 29, "Service Done");
     canvas_draw_str(canvas, 20, 44, "OK: toggle  Back: close"); 
 }*/
-    
-
-
-//Service callback
-
-// Implements Back navigation and prevents exiting with an unfinished clocked-in session.
+    // Implements Back navigation and prevents exiting with an unfinished clocked-in session.
 static bool navigation_callback(void* context) {      
     MaintenanceApp* app = context;
     uint32_t current = app->current_view;
-   // if(current == ViewMain) {
-        /*if(app->tracker_state == TrackerStateRunning) {
-            show_notice(app, "Clock Out before exiting", false);
-            return true;
-        }
-        return false;
-        */
-   // }
+   
     if(current == ViewEquipment) {
+        app->equipment_menu_open = false;
         switch_view(app, ViewMain);
     } else if(current == ViewProfile) {
         switch_view(app, ViewEquipment);
-    //} else if(current == ViewHistory) {
-    //    switch_view(app, ViewProfile);
+    } else if(current == ViewHistory) {
+        switch_view(app, ViewProfile);
     } else if(current == ViewChecklist) {
         app-> checklist_right_open = false;
         app->checklist_log_saved = false;
@@ -1803,6 +1838,10 @@ static bool navigation_callback(void* context) {
     }
     return true;
 }
+
+// =========================================================
+// 6. APP LIFECYCLE & ENTRY POINT (Always at the bottom)
+// =========================================================
 
 // Allocates app state, opens storage, builds views, and attaches the dispatcher to the GUI.
 static MaintenanceApp* maintenance_tracker_alloc(void) {
@@ -1905,7 +1944,6 @@ static MaintenanceApp* maintenance_tracker_alloc(void) {
     furi_record_close(RECORD_GUI);
     return app;
 }
-
 // Releases every view, module, dispatcher, and firmware record acquired during allocation.
 static void maintenance_tracker_free(MaintenanceApp* app) {
     view_dispatcher_remove_view(app->dispatcher, ViewMain);
@@ -1928,7 +1966,6 @@ static void maintenance_tracker_free(MaintenanceApp* app) {
     furi_record_close(RECORD_STORAGE);
     free(app);
 }
-
 // Application entry point: initialize, run the view dispatcher, then release app resources.
 int32_t maintenance_tracker_app(void* context) {
     UNUSED(context);
