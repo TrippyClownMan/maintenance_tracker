@@ -1727,7 +1727,7 @@ static void text_input_callback(void* context) {
             switch_view(app, ViewEquipment);
         }
     }
-    }
+    
 }
 // Handles profile actions: history, checklist, custom service, clock tracking, and NFC write.
 // profile call
