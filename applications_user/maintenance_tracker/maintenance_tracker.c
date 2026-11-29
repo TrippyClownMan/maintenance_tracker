@@ -1451,28 +1451,6 @@ static bool equipment_input(InputEvent* event, void* context) {
             }
             return true;
 
-} else if(index == 1) {
-        app->input_kind = InputNewAsset;
-        memset(app->input_buffer, 0, sizeof(app->input_buffer));
-        text_input_reset(app->text_input);
-        text_input_set_header_text(app->text_input, "Equipment name");
-        text_input_set_result_callback(
-            app->text_input,
-            text_input_callback,
-            app,
-            app->input_buffer,
-            sizeof(app->input_buffer),
-            true);
-        switch_view(app, ViewInput);
-        
-    }
-
-
-
-        }
-        return true;
-    }
-
     // 3. Normal Equipment List Controls
     if(event->key == InputKeyUp) {
         if(app->selected_asset > 0) {
