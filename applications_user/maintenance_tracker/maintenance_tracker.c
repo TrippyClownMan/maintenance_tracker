@@ -1231,7 +1231,7 @@ static void draw_equipment(Canvas* canvas, void* context) {
         canvas_draw_str(canvas, 62, 21, "Asset Menu:");
         canvas_draw_line(canvas, 59, 23, 124, 23);
 
-        const char* items[] = {"Rename", "Delete"};
+        const char* items[] = {"Add Asset", "Rename", "Delete",};
         for(uint8_t i = 0; i < 2; i++) {
             uint8_t item_y = 34 + i * 12;
             if(i == app->equipment_menu_selection) {
@@ -1379,13 +1379,11 @@ static void draw_notice(Canvas* canvas, void* context) {
 static bool equipment_input(InputEvent* event, void* context) {
     MaintenanceApp* app = context;
 
-    // 1. Hold Right opens Rename / Delete menu when an asset is selected
+    // 1. Hold Right opens Add / Rename / Delete menu
     if(event->key == InputKeyRight && event->type == InputTypeLong) {
-        if(app->asset_count > 0 && app->selected_asset >= 0) {
-            app->equipment_menu_selection = 0;
-            app->equipment_menu_open = true;
-            view_commit_model(app->equipment_view, true);
-        }
+        app->equipment_menu_selection = 0;
+        app->equipment_menu_open = true;
+        view_commit_model(app->equipment_view, true);
         return true;
     }
 
@@ -1399,7 +1397,7 @@ static bool equipment_input(InputEvent* event, void* context) {
             return true;
         }
         if(event->key == InputKeyDown) {
-            if(app->equipment_menu_selection < 1) app->equipment_menu_selection++;
+            if(app->equipment_menu_selection < 2) app->equipment_menu_selection++;
             view_commit_model(app->equipment_view, true);
             return true;
         }
@@ -1412,8 +1410,7 @@ static bool equipment_input(InputEvent* event, void* context) {
             app->equipment_menu_open = false;
 
             if(app->equipment_menu_selection == 0) {
-                // Option 0: Rename Equipment (pre-fills current name!)
-                Asset* asset = &app->assets[(uint8_t)app->selected_asset];
+                // Option 0: Add Equipment
                 app->input_kind = InputNewAsset;
                 memset(app->input_buffer, 0, sizeof(app->input_buffer));
                 text_input_reset(app->text_input);
@@ -1426,23 +1423,25 @@ static bool equipment_input(InputEvent* event, void* context) {
                     sizeof(app->input_buffer),
                     true);
                 switch_view(app, ViewInput);
-        
-    
             } else if(app->equipment_menu_selection == 1) {
-                app->input_kind = InputRenameAsset;
-                snprintf(app->input_buffer, sizeof(app->input_buffer), "%s", asset->name);
-                text_input_reset(app->text_input);
-                text_input_set_header_text(app->text_input, "Rename equipment");
-                text_input_set_result_callback(
-                    app->text_input,
-                    text_input_callback,
-                    app,
-                    app->input_buffer,
-                    sizeof(app->input_buffer),
-                    true); // false = keep existing name pre-filled so user can edit it
-                switch_view(app, ViewInput);
+                // Option 1: Rename Equipment (pre-fills current name!)
+                if(app->asset_count > 0 && app->selected_asset >= 0) {
+                    Asset* asset = &app->assets[(uint8_t)app->selected_asset];
+                    app->input_kind = InputRenameAsset;
+                    snprintf(app->input_buffer, sizeof(app->input_buffer), "%s", asset->name);
+                    text_input_reset(app->text_input);
+                    text_input_set_header_text(app->text_input, "Rename equipment");
+                    text_input_set_result_callback(
+                        app->text_input,
+                        text_input_callback,
+                        app,
+                        app->input_buffer,
+                        sizeof(app->input_buffer),
+                        false);
+                    switch_view(app, ViewInput);
+                }
             } else if(app->equipment_menu_selection == 2) {
-                // Option 1: Delete Equipment
+                // Option 2: Delete Equipment
                 if(delete_selected_asset(app)) {
                     show_notice(app, "Equipment deleted", false);
                 } else {
@@ -1450,6 +1449,9 @@ static bool equipment_input(InputEvent* event, void* context) {
                 }
             }
             return true;
+        }
+        return true;
+    }
 
     // 3. Normal Equipment List Controls
     if(event->key == InputKeyUp) {
@@ -1483,6 +1485,7 @@ static bool equipment_input(InputEvent* event, void* context) {
     }
     return false;
 }
+
 
 static bool checklist_input(InputEvent* event, void* context) {
     MaintenanceApp* app = context;
