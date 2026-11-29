@@ -500,7 +500,7 @@ static void parse_asset_line(MaintenanceApp* app, char* line) {
                         snprintf(asset->last_service, sizeof(asset->last_service), "%s", date_text);
                     }
                     if(name_text) {
-                        name_text[strcspn(name_text, "\r\n")] = '\0';
+                        name_text[strcspn(*name_text, "\r\n")] = '\0';
                         if(name_text != '\0') {
                             snprintf(asset->name, sizeof(asset->name), "%s", name_text);
                         }
@@ -1439,7 +1439,7 @@ static bool equipment_input(InputEvent* event, void* context) {
                     app,
                     app->input_buffer,
                     sizeof(app->input_buffer),
-                    false); // false = keep existing name pre-filled so user can edit it
+                    true); // false = keep existing name pre-filled so user can edit it
                 switch_view(app, ViewInput);
             } else if(app->equipment_menu_selection == 2) {
                 // Option 1: Delete Equipment
