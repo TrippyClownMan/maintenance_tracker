@@ -634,7 +634,7 @@ static void load_service_last_dates(MaintenanceApp* app, const Asset* asset) {
     if(storage_file_open(file, log_path, FSAM_READ, FSOM_OPEN_EXISTING)) {
         char line[LOG_LINE_SIZE];
         size_t len = 0;
-        char chunk;
+        char chunk[64];
         uint16_t count;
 
         while((count = storage_file_read(file, chunk, sizeof(chunk))) > 0) {
@@ -645,7 +645,7 @@ static void load_service_last_dates(MaintenanceApp* app, const Asset* asset) {
                     if(sep != NULL && len >= 8) {
                         char date_buf[DATE_SIZE] = {0};
                         memcpy(date_buf, line, 8);
-                        date_buf = '\0';
+                        date_buf[8] = '\0';
                         const char* logged_items = sep + 3;
 
                         for(uint8_t s = 0; s < app->service_count; s++) {
