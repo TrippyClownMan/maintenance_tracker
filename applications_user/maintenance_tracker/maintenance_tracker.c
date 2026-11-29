@@ -1713,21 +1713,22 @@ static void text_input_callback(void* context) {
         } else if(append_custom_service(app, app->input_buffer)) {
             load_services(app);
             view_commit_model(app->checklist_view, true);
-            //rebuild_profile_menu(app);
             switch_view(app, ViewChecklist);
-        } else if(app->input_kind == InputRenameAsset) {
-            if(app->selected_asset >= 0 && (uint8_t)app->selected_asset < app->asset_count) {
+        } else {
+            show_notice(app, "Could not save service", false);
+        }
+    } else if(app->input_kind == InputRenameAsset) {
+        if(app->selected_asset >= 0 && (uint8_t)app->selected_asset < app->asset_count) {
             Asset* asset = &app->assets[(uint8_t)app->selected_asset];
             snprintf(asset->name, sizeof(asset->name), "%s", app->input_buffer);
             write_asset_database(app);
             memset(app->input_buffer, 0, sizeof(app->input_buffer));
             view_commit_model(app->equipment_view, true);
             switch_view(app, ViewEquipment);
-        } else {
-            show_notice(app, "Could not save service", false);
+        }
     }
-    
 }
+
 // Handles profile actions: history, checklist, custom service, clock tracking, and NFC write.
 // profile call
 /*static void profile_menu_callback(void* context, uint32_t index) {    
