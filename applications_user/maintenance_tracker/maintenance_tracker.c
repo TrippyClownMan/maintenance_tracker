@@ -136,6 +136,7 @@ typedef struct {
     char session_uid[ASSET_UID_TEXT_SIZE];
     char session_asset_name[ASSET_NAME_SIZE];
     char preview_date[DATE_SIZE];
+    char preview_service_dates[SERVICE_LIMIT][DATE_SIZE];
     char preview_items[PREVIEW_ITEMS_SIZE];
     char notice[NOTICE_SIZE];
     char history[HISTORY_SIZE];
