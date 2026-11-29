@@ -500,9 +500,10 @@ static void parse_asset_line(MaintenanceApp* app, char* line) {
                         snprintf(asset->last_service, sizeof(asset->last_service), "%s", date_text);
                     }
                     if(name_text) {
-                        name_text[strcspn(*name_text, "\r\n")] = '\0';
-                        if(name_text != '\0') {
+                        name_text[strcspn(name_text, "\r\n")] = '\0';
+                        if(*name_text != '\0') {
                             snprintf(asset->name, sizeof(asset->name), "%s", name_text);
+
                         }
                     }
                 }
