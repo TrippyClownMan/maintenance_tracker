@@ -237,78 +237,8 @@ static void switch_view(MaintenanceApp* app, MaintenanceViewId view_id) {
 // 4. STORAGE, NFC & DATA LOGIC (Call Section 3 helpers)
 // =========================================================
 
-static void load_quick_log(MaintenanceApp* app) {
-    memset(app->preview_date, 0, sizeof(app->preview_date));
-    memset(app->preview_items, 0, sizeof(app->preview_items));
-    memset(app->services, 0, sizeof(app->services));
-    app->service_count = 0;
-
-    if(app->asset_count == 0 || app->selected_asset < 0 ||
-       (uint8_t)app->selected_asset >= app->asset_count) {
-        snprintf(app->preview_date, sizeof(app->preview_date), "None");
-        load_service_last_dates(app, NULL);
-        return;
-    }
-
-    const Asset* asset = &app->assets[(uint8_t)app->selected_asset];
-    snprintf(
-        app->preview_date,
-        sizeof(app->preview_date),
-        "%s",
-        asset->last_service[0] != '\0' ? asset->last_service : "Never");
-
-    load_services(app);
-    load_service_last_dates(app, asset);
-}
 
 // Helper: Scans the selected asset's <id>.txt log and fills preview_service_dates[]
-static void load_service_last_dates(MaintenanceApp* app, const Asset* asset) {
-    for(uint8_t i = 0; i < SERVICE_LIMIT; i++) {
-        snprintf(app->preview_service_dates[i], DATE_SIZE, "Never");
-    }
-    if(!asset || app->service_count == 0) return;
-
-    char log_path[PATH_SIZE];
-    asset_log_path(asset, log_path, sizeof(log_path));
-    File* file = storage_file_alloc(app->storage);
-
-    if(storage_file_open(file, log_path, FSAM_READ, FSOM_OPEN_EXISTING)) {
-        char line[LOG_LINE_SIZE];
-        size_t len = 0;
-        char chunk;
-        uint16_t count;
-
-        while((count = storage_file_read(file, chunk, sizeof(chunk))) > 0) {
-            for(uint16_t i = 0; i < count; i++) {
-                if(chunk[i] == '\n') {
-                    line[len] = '\0';
-                    char* sep = strstr(line, " | ");
-                    if(sep != NULL && len >= 8) {
-                        char date_buf[DATE_SIZE] = {0};
-                        memcpy(date_buf, line, 8);
-                        date_buf = '\0';
-                        const char* logged_items = sep + 3;
-
-                        for(uint8_t s = 0; s < app->service_count; s++) {
-                            if(strstr(logged_items, app->services[s]) != NULL) {
-                                snprintf(
-                                    app->preview_service_dates[s],
-                                    DATE_SIZE,
-                                    "%s",
-                                    date_buf);
-                            }
-                        }
-                    }
-                    len = 0;
-                } else if(len + 1 < sizeof(line)) {
-                    line[len++] = chunk[i];
-                }
-            }
-        }
-        storage_file_close(file);
-    }
-    storage_file_free(file);
-}
 
 // Builds the path where a scanned and written NFC tag snapshot is stored.
 static void asset_nfc_path(const Asset* asset, char* path, size_t size) {
@@ -690,6 +620,77 @@ static void load_services(MaintenanceApp* app) {
     }
     storage_file_close(file);
     storage_file_free(file);
+}
+static void load_service_last_dates(MaintenanceApp* app, const Asset* asset) {
+    for(uint8_t i = 0; i < SERVICE_LIMIT; i++) {
+        snprintf(app->preview_service_dates[i], DATE_SIZE, "Never");
+    }
+    if(!asset || app->service_count == 0) return;
+
+    char log_path[PATH_SIZE];
+    asset_log_path(asset, log_path, sizeof(log_path));
+    File* file = storage_file_alloc(app->storage);
+
+    if(storage_file_open(file, log_path, FSAM_READ, FSOM_OPEN_EXISTING)) {
+        char line[LOG_LINE_SIZE];
+        size_t len = 0;
+        char chunk;
+        uint16_t count;
+
+        while((count = storage_file_read(file, chunk, sizeof(chunk))) > 0) {
+            for(uint16_t i = 0; i < count; i++) {
+                if(chunk[i] == '\n') {
+                    line[len] = '\0';
+                    char* sep = strstr(line, " | ");
+                    if(sep != NULL && len >= 8) {
+                        char date_buf[DATE_SIZE] = {0};
+                        memcpy(date_buf, line, 8);
+                        date_buf = '\0';
+                        const char* logged_items = sep + 3;
+
+                        for(uint8_t s = 0; s < app->service_count; s++) {
+                            if(strstr(logged_items, app->services[s]) != NULL) {
+                                snprintf(
+                                    app->preview_service_dates[s],
+                                    DATE_SIZE,
+                                    "%s",
+                                    date_buf);
+                            }
+                        }
+                    }
+                    len = 0;
+                } else if(len + 1 < sizeof(line)) {
+                    line[len++] = chunk[i];
+                }
+            }
+        }
+        storage_file_close(file);
+    }
+    storage_file_free(file);
+}
+
+static void load_quick_log(MaintenanceApp* app) {
+    memset(app->preview_date, 0, sizeof(app->preview_date));
+    memset(app->preview_items, 0, sizeof(app->preview_items));
+    memset(app->services, 0, sizeof(app->services));
+    app->service_count = 0;
+
+    if(app->asset_count == 0 || app->selected_asset < 0 ||
+       (uint8_t)app->selected_asset >= app->asset_count) {
+        snprintf(app->preview_date, sizeof(app->preview_date), "None");
+        load_service_last_dates(app, NULL);
+        return;
+    }
+
+    const Asset* asset = &app->assets[(uint8_t)app->selected_asset];
+    snprintf(
+        app->preview_date,
+        sizeof(app->preview_date),
+        "%s",
+        asset->last_service[0] != '\0' ? asset->last_service : "Never");
+
+    load_services(app);
+    load_service_last_dates(app, asset);
 }
 // Appends a user-defined service name to the selected asset's service file.
 static bool append_custom_service(MaintenanceApp* app, const char* service) {  
