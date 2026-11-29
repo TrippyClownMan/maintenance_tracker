@@ -242,30 +242,39 @@ static void load_quick_log(MaintenanceApp* app) {
     memset(app->services, 0, sizeof(app->services));
     app->service_count = 0;
 
-    for(uint8_t i = 0; i < SERVICE_LIMIT; i++) {
-        snprintf(app->preview_service_dates[i], DATE_SIZE, "Never");
-    }
-
     if(app->asset_count == 0 || app->selected_asset < 0 ||
        (uint8_t)app->selected_asset >= app->asset_count) {
         snprintf(app->preview_date, sizeof(app->preview_date), "None");
+        load_service_last_dates(app, NULL);
         return;
     }
 
-    // 1. Load this asset's service list (<id>.svc) into app->services[]
-    load_services(app);
-    if(app->service_count == 0) return;
+    const Asset* asset = &app->assets[(uint8_t)app->selected_asset];
+    snprintf(
+        app->preview_date,
+        sizeof(app->preview_date),
+        "%s",
+        asset->last_service[0] != '\0' ? asset->last_service : "Never");
 
-    // 2. Scan <id>.txt so each service gets its own last service date
-    uint8_t idx = (uint8_t)app->selected_asset;
+    load_services(app);
+    load_service_last_dates(app, asset);
+}
+
+// Helper: Scans the selected asset's <id>.txt log and fills preview_service_dates[]
+static void load_service_last_dates(MaintenanceApp* app, const Asset* asset) {
+    for(uint8_t i = 0; i < SERVICE_LIMIT; i++) {
+        snprintf(app->preview_service_dates[i], DATE_SIZE, "Never");
+    }
+    if(!asset || app->service_count == 0) return;
+
     char log_path[PATH_SIZE];
-    asset_log_path(&app->assets[idx], log_path, sizeof(log_path));
+    asset_log_path(asset, log_path, sizeof(log_path));
     File* file = storage_file_alloc(app->storage);
 
     if(storage_file_open(file, log_path, FSAM_READ, FSOM_OPEN_EXISTING)) {
         char line[LOG_LINE_SIZE];
         size_t len = 0;
-        char chunk[64];
+        char chunk;
         uint16_t count;
 
         while((count = storage_file_read(file, chunk, sizeof(chunk))) > 0) {
@@ -275,8 +284,8 @@ static void load_quick_log(MaintenanceApp* app) {
                     char* sep = strstr(line, " | ");
                     if(sep != NULL && len >= 8) {
                         char date_buf[DATE_SIZE] = {0};
-                        memcpy(date_buf, line, 8); // First 8 chars: "MM.DD.YY"
-                        date_buf[8] = '\0';
+                        memcpy(date_buf, line, 8);
+                        date_buf = '\0';
                         const char* logged_items = sep + 3;
 
                         for(uint8_t s = 0; s < app->service_count; s++) {
