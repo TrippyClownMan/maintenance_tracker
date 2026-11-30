@@ -117,6 +117,12 @@ typedef struct {
 } Asset;
 
 typedef struct {
+    char base_uri[URI_SIZE]; // Default: "https://example.com"
+    bool auto_scroll;        // Default: true
+} AppSettings;
+
+
+typedef struct {
     // --- Pointers (All 4-byte aligned at top) ---
     ViewDispatcher* dispatcher;
     Submenu* main_menu;
@@ -128,6 +134,7 @@ typedef struct {
     View* notice_view;
     View* tracker_view;
     Storage* storage;
+    FuriTimer* preview_timer;
 
     // --- Arrays & Text Buffers ---
     Asset assets[ASSET_LIMIT];
@@ -157,6 +164,7 @@ typedef struct {
     uint8_t checklist_selection;
     uint8_t right_menu_selection;
     uint8_t equipment_menu_selection;
+    uint8_t preview_scroll_offset;
 
     // --- Grouped Booleans ---
     bool service_checked[SERVICE_LIMIT];
@@ -236,9 +244,6 @@ static void switch_view(MaintenanceApp* app, MaintenanceViewId view_id) {
 // =========================================================
 // 4. STORAGE, NFC & DATA LOGIC (Call Section 3 helpers)
 // =========================================================
-
-
-// Helper: Scans the selected asset's <id>.txt log and fills preview_service_dates[]
 
 // Builds the path where a scanned and written NFC tag snapshot is stored.
 static void asset_nfc_path(const Asset* asset, char* path, size_t size) {
@@ -526,7 +531,7 @@ static bool load_assets(MaintenanceApp* app) {
         if(created) created = storage_file_close(file);
         storage_file_free(file);
         if(!created) FURI_LOG_E(TAG, "Cannot create asset database");
-        return created;
+        return true;
     }
 
     char line[128];
@@ -622,6 +627,7 @@ static void load_services(MaintenanceApp* app) {
     storage_file_close(file);
     storage_file_free(file);
 }
+// Helper: Scans the selected asset's <id>.txt log and fills preview_service_dates[]
 static void load_service_last_dates(MaintenanceApp* app, const Asset* asset) {
     for(uint8_t i = 0; i < SERVICE_LIMIT; i++) {
         snprintf(app->preview_service_dates[i], DATE_SIZE, "Never");
@@ -675,6 +681,7 @@ static void load_quick_log(MaintenanceApp* app) {
     memset(app->preview_items, 0, sizeof(app->preview_items));
     memset(app->services, 0, sizeof(app->services));
     app->service_count = 0;
+    app->preview_scroll_offset = 0;
 
     if(app->asset_count == 0 || app->selected_asset < 0 ||
        (uint8_t)app->selected_asset >= app->asset_count) {
@@ -691,6 +698,7 @@ static void load_quick_log(MaintenanceApp* app) {
         asset->last_service[0] != '\0' ? asset->last_service : "Never");
 
     load_services(app);
+    
     load_service_last_dates(app, asset);
 }
 // Appends a user-defined service name to the selected asset's service file.
@@ -1179,6 +1187,8 @@ static void draw_equipment(Canvas* canvas, void* context) {
     canvas_draw_str(canvas, 67, 18, app->preview_date);  // e.g. "11.25.26"
     canvas_draw_str(canvas, 97, 18, app->preview_items); // e.g. "Oil, Filter"
 
+      
+
 
     if(app->asset_count > ASSET_LIMIT) app->asset_count = ASSET_LIMIT;
     if(app->asset_count == 0) {
@@ -1209,19 +1219,13 @@ static void draw_equipment(Canvas* canvas, void* context) {
 
         canvas_set_font(canvas, FontSecondary);
         char name[ASSET_NAME_SIZE] = {0};
-        //char last_service[DATE_SIZE] = {0};
+       
         // Bound copies and force termination before passing fixed-size fields to the canvas.
         memcpy(name, app->assets[index].name, sizeof(name));
-        //memcpy(last_service, app->assets[index].last_service, sizeof(last_service));
         name[sizeof(name) - 1U] = '\0';
-        //last_service[sizeof(last_service) - 1U] = '\0';
         canvas_draw_str(canvas, 3, y, name);
-        //char date[24];
-        //snprintf(date, sizeof(date), "Last: %s", last_service);
-        //canvas_draw_str(canvas, 3, y + 8, date);
-        //canvas_set_color(canvas, ColorBlack);
 
-            // Draw Rename / Delete Menu Overlay when Hold Right is active
+        // Draw Rename / Delete Menu Overlay when Hold Right is active
     if(app->equipment_menu_open) {
         canvas_set_color(canvas, ColorWhite);
         canvas_draw_box(canvas, 58, 12, 68, 42);
@@ -1232,8 +1236,12 @@ static void draw_equipment(Canvas* canvas, void* context) {
         canvas_draw_str(canvas, 62, 21, "Asset Menu:");
         canvas_draw_line(canvas, 59, 23, 124, 23);
 
-        const char* items[] = {"Add Asset", "Rename", "Delete",};
-        for(uint8_t i = 0; i < 2; i++) {
+        const char* items[] = {
+            "Add Asset", 
+            "Rename", 
+            "Delete",};
+
+        for(uint8_t i = 0; i < 1; i++) {
             uint8_t item_y = 34 + i * 12;
             if(i == app->equipment_menu_selection) {
                 canvas_set_color(canvas, ColorBlack);
@@ -1744,7 +1752,18 @@ static void text_input_callback(void* context) {
         }
     }
 }
-
+//****/ Scroll text refresh rate and list size
+static void preview_timer_callback(void* context) {
+    MaintenanceApp* app = context;
+    if(app->current_view != ViewEquipment || app->equipment_menu_open || app->service_count <= 4) {
+        return;
+    }
+    app->preview_scroll_offset++;
+    if(app->preview_scroll_offset + 4U > app->service_count) {
+        app->preview_scroll_offset = 0; // Loop smoothly back to top
+    }
+    view_commit_model(app->equipment_view, true);
+}
 // Handles profile actions: history, checklist, custom service, clock tracking, and NFC write.
 // profile call
 /*static void profile_menu_callback(void* context, uint32_t index) {    
@@ -1876,6 +1895,12 @@ static MaintenanceApp* maintenance_tracker_alloc(void) {
     furi_check(app);
     memset(app, 0, sizeof(*app));
     app->selected_asset = -1;
+
+    app->preview_timer = furi_timer_alloc(preview_timer_callback, 
+        FuriTimerTypePeriodic, app); 
+        furi_timer_start(app->preview_timer,
+             furi_ms_to_ticks(900));
+
     app->storage = furi_record_open(RECORD_STORAGE);
     app->storage_ready =
         ensure_data_directory(app) && load_assets(app) && load_tracker_total(app);
@@ -1989,6 +2014,8 @@ static void maintenance_tracker_free(MaintenanceApp* app) {
     view_free(app->checklist_view);
     view_free(app->notice_view);
     view_free(app->tracker_view);
+    furi_timer_stop(app->preview_timer); 
+    furi_timer_free(app->preview_timer);
     view_dispatcher_free(app->dispatcher);
     furi_record_close(RECORD_STORAGE);
     free(app);
